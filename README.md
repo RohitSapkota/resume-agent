@@ -1,110 +1,101 @@
-# Resume Agent (crewAI)
+# Resume Agent
 
-`resume_agent_crewai` is a multi-agent workflow that improves a resume PDF and can generate a portfolio-style static website from that resume.
+**A multi-agent AI workflow that reviews and rewrites a resume — and turns it into a portfolio website — without inventing a single fact.**
 
-It is built with [crewAI](https://crewai.com), uses Gemini + OpenAI models, and is designed to preserve factual accuracy (no invented experience, skills, or metrics).
+![Python](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white) ![crewAI](https://img.shields.io/badge/crewAI-1.9.3-FF5A50) ![License](https://img.shields.io/badge/license-MIT-green)
 
-## What This Project Does
+## Why I built it
 
-You can run one of two paths:
+Most AI resume tools happily make things up — new skills, inflated metrics, roles you never had. I wanted to see whether a team of specialised agents, checking each other's work, could improve a resume for hiring and ATS quality while staying strictly truthful. It's also a hands-on experiment in multi-model orchestration with crewAI, using Gemini and OpenAI models side by side.
 
-- `update_resume`
-  - Reads `src/resume_agent_crewai/Resume.pdf`
-  - Reviews it for AI/software hiring quality and ATS readiness
-  - Produces:
-    - updated PDF: `src/resume_agent_crewai/resume_updated.pdf`
-    - review artifacts: `src/resume_agent_crewai/artifacts/review.json`
+## What it does
 
-- `create_website`
-  - Runs the full resume update pipeline first
-  - Uses the reviewed resume text to generate a static site
-  - Produces:
-    - `docs/index.html`
-    - `docs/styles.css`
-    - `docs/script.js`
-    - metadata: `docs/build_meta.json`
+| Path | Input | Output |
+|---|---|---|
+| `update_resume` | `Resume.pdf` | Improved `resume_updated.pdf` + review notes (`artifacts/review.json`) |
+| `create_website` | Runs `update_resume` first | Responsive static site in `docs/` (HTML/CSS/JS), ready for GitHub Pages |
 
-## How It Works
+## The agents
 
-The flow is defined in `src/resume_agent_crewai/main.py`.
+**Resume crew**
+- **Resume reader/writer** — extracts the PDF and writes the revised version (Gemini)
+- **Resume reviewer** — assesses content quality, hiring signal and ATS readiness (GPT)
+- **Hiring manager** — critiques from the employer's point of view (GPT)
 
-Resume pipeline:
-1. Fingerprint source resume + request (for caching)
-2. Read resume PDF via tool
-3. Review content quality and hiring signal
-4. Revise text and write updated PDF
-5. Save feedback + build metadata
+**Website crew**
+- **Content strategist** — builds the site outline from the reviewed resume (Gemini)
+- **Website engineer** — generates semantic, responsive HTML/CSS/JS (GPT)
 
-Website pipeline:
-1. Build content outline from reviewed resume text
-2. Generate semantic, responsive HTML/CSS/JS
-3. Validate output and write files to `docs/`
+## How it works
 
-Guardrails:
-- Factual integrity checks (no invented resume facts)
-- Output schema checks for JSON/tool responses
-- Content overlap check before publishing generated website content
+```mermaid
+flowchart TD
+    A[Resume.pdf] --> B[Fingerprint + cache check]
+    B --> C[Read PDF]
+    C --> D[Review: quality, hiring signal, ATS]
+    D --> E[Revise + write resume_updated.pdf]
+    E --> F[Save feedback + metadata]
+    E -->|create_website| G[Content outline]
+    G --> H[Generate HTML/CSS/JS]
+    H --> I[Validate + publish to docs/]
+```
 
-## Tech Stack
+**Guardrails**
+- Factual-integrity checks — no invented experience, skills or metrics
+- Schema validation on JSON and tool outputs
+- Content-overlap check before publishing generated website content
+- Caching keyed on a fingerprint of the resume and request, so unchanged inputs aren't reprocessed
 
-- Python `>=3.10,<3.14`
-- `crewai[google-genai,tools]==1.9.3`
-- `pypdf`
-- UV for dependency management
+## Quick start
 
-## Quick Start
-
-1. Install dependencies:
+Requires Python 3.10–3.13 and [uv](https://docs.astral.sh/uv/).
 
 ```bash
 uv sync
 ```
 
-2. Add API keys in `.env`:
+Add your API keys to `.env`:
 
 ```env
 GEMINI_API_KEY=your_key_here
 OPENAI_API_KEY=your_key_here
 ```
 
-3. Run interactive flow:
+Place your resume at `src/resume_agent_crewai/Resume.pdf`, then run:
 
 ```bash
-uv run crewai run
+uv run crewai run    # interactive: choose update_resume or create_website
 ```
 
-You will be prompted to choose `update_resume` or `create_website`.
-
-## Triggered Runs (No Prompts)
-
-Run with JSON payload:
-
-```bash
-uv run run_with_trigger '{"user_path":"create_website","user_request":"include my latest certification if present"}'
-```
-
-Other example:
+Or run non-interactively with a JSON payload:
 
 ```bash
 uv run run_with_trigger '{"user_path":"update_resume","user_request":"tighten bullet points for impact"}'
+uv run run_with_trigger '{"user_path":"create_website","user_request":"include my latest certification if present"}'
 ```
 
-## Repository Layout
+## Project structure
 
-- `src/resume_agent_crewai/main.py`: Flow routing, validation, caching, artifact writing
-- `src/resume_agent_crewai/crews/resume_crew/`: Resume agents + tasks
-- `src/resume_agent_crewai/crews/website_crew/`: Website agents + tasks
-- `src/resume_agent_crewai/tools/pdf_tool.py`: Resume PDF read/write tools
-- `src/resume_agent_crewai/artifacts/`: Review + build metadata artifacts
-- `docs/`: Generated static website files (GitHub Pages-friendly)
+```
+src/resume_agent_crewai/
+  main.py                 Flow routing, validation, caching, artifact writing
+  crews/resume_crew/      Resume agents + tasks
+  crews/website_crew/     Website agents + tasks
+  tools/pdf_tool.py       PDF read/write tools
+  artifacts/              Review + build metadata
+docs/                     Generated static website
+```
 
-## Customization
+## Customise
 
-- Agent behavior: `src/resume_agent_crewai/crews/*/config/agents.yaml`
-- Task prompts/outputs: `src/resume_agent_crewai/crews/*/config/tasks.yaml`
-- Model selection: `src/resume_agent_crewai/crews/*/*_crew.py`
+- Agent roles and behaviour: `crews/*/config/agents.yaml`
+- Task prompts and outputs: `crews/*/config/tasks.yaml`
+- Model selection: `crews/*/*_crew.py`
 
-## Notes
+## Tech stack
 
-- Source resume must exist at `src/resume_agent_crewai/Resume.pdf` (or adjust path in `main.py`).
-- The project is optimized for factual rewriting and clean static output, not for adding missing resume content automatically.
+Python · crewAI (flows + crews) · Gemini · OpenAI GPT · pypdf · uv
+
+## License
+
+MIT
