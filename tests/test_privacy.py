@@ -1,4 +1,4 @@
-"""Regression checks for the public demo and private build destinations."""
+"""Regression checks for the public portfolio and private build destinations."""
 
 import subprocess
 import tempfile
@@ -47,22 +47,17 @@ class PrivacyTests(unittest.TestCase):
             )
             self.assertEqual(visible, b"")
 
-    @unittest.skipUnless((ROOT / "docs/index.html").exists(), "No public demo in installed package")
-    def test_public_demo_is_generated_only_from_the_fictional_example(self):
-        with tempfile.TemporaryDirectory() as name:
-            out = Path(name)
-            run(
-                Options(
-                    "create_website",
-                    ROOT / "examples/resume.txt",
-                    job=ROOT / "examples/job.txt",
-                    offline=True,
-                    out=out,
-                )
+    @unittest.skipUnless((ROOT / "docs/index.html").exists(), "No portfolio in installed package")
+    def test_pages_contains_only_public_site_files(self):
+        docs = ROOT / "docs"
+        allowed = {"index.html", "styles.css", "script.js", "build_meta.json"}
+        self.assertFalse({p.name for p in docs.iterdir()} - allowed)
+        for name in ("styles.css", "script.js"):
+            self.assertEqual(
+                (docs / name).read_bytes(),
+                (ROOT / "src/resume_agent_crewai/assets" / name).read_bytes(),
             )
-            for asset in (out / "site").iterdir():
-                self.assertTrue(
-                    asset.read_text(encoding="utf-8")
-                    == (ROOT / "docs" / asset.name).read_text(encoding="utf-8"),
-                    f"{asset.name} differs from the public example. Check for personal data.",
-                )
+        html = (docs / "index.html").read_text(encoding="utf-8").lower()
+        self.assertIn("<h1>", html)
+        for token in (".pdf", "data:application", "/users/", "review.json", "resume_updated.txt"):
+            self.assertNotIn(token, html)

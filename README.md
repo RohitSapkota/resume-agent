@@ -11,7 +11,7 @@ uv sync --locked
 uv run resume-agent create_website --offline --resume examples/resume.txt --job examples/job.txt
 ```
 
-Open [the fictional example portfolio](docs/index.html) or the local files in `output/`.
+Open `output/site/index.html` for the fictional example. The [live portfolio](https://rohitsapkota.github.io/resume-agent/) is published separately from `docs/`.
 
 | File | What it contains |
 | --- | --- |
@@ -57,7 +57,7 @@ AI proposals are cached privately under `<out>/.cache/` by source text, request,
 ## Commands and privacy
 
 - Run `uv run resume-agent --help` for flags. Omitting the action prompts interactively. `uv run crewai run` and `uv run run_crew` also start the interactive flow. The legacy default input is `src/resume_agent_crewai/Resume.pdf`.
-- `--out` sets the private output directory. `--site-dir` sets the portfolio destination. Inside a Git checkout, generated files must be ignored and untracked. The checked-in `docs/` demo uses only fictional example data.
+- `--out` sets the private output directory. `--site-dir` sets the portfolio destination. Inside a Git checkout, generated files must be ignored and untracked. GitHub Pages serves `docs/` on `main`. To update it, review the local preview and copy only `index.html`, `styles.css` and `script.js` into `docs/` before committing. The visible resume text and contact details will be public.
 - Keep your source, reviews, build metadata and cache private. The portfolio includes contact details from the resume. Inspect it before sharing any site files. No command deploys a site.
 - Ignore rules do not remove previously committed content from Git history. Check your index and history separately before making a repository public.
 
