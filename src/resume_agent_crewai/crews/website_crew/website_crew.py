@@ -1,58 +1,32 @@
-from crewai import LLM
-from typing import List
-import os
-
 from crewai import Agent, Crew, Process, Task
-from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.project import CrewBase, agent, crew, task
 
-gemini_api_key = os.getenv("GEMINI_API_KEY")
-openai_api_key = os.getenv("OPENAI_API_KEY")
+from resume_agent_crewai.models import llm
 
 
 @CrewBase
 class WebsiteCrew:
-    """Website Crew"""
-
-    agents: List[BaseAgent]
-    tasks: List[Task]
+    """Curate highlights from verified lines. Rendering happens locally."""
 
     agents_config = "config/agents.yaml"
     tasks_config = "config/tasks.yaml"
 
     @agent
     def content_strategist(self) -> Agent:
-        return Agent(
-            config=self.agents_config["content_strategist"],
-            llm=LLM(model="gemini/gemini-3-flash-preview", api_key=gemini_api_key),
-        )
+        return Agent(config=self.agents_config["content_strategist"], llm=llm(reader=True))
 
     @agent
     def website_engineer(self) -> Agent:
-        return Agent(
-            config=self.agents_config["website_engineer"],
-            llm=LLM(model="openai/gpt-5-mini", api_key=openai_api_key),
-        )
+        return Agent(config=self.agents_config["website_engineer"], llm=llm())
 
     @task
     def craft_content_outline(self) -> Task:
-        return Task(
-            config=self.tasks_config["craft_content_outline"],  # type: ignore[index]
-        )
+        return Task(config=self.tasks_config["craft_content_outline"])
 
     @task
-    def generate_resume_site(self) -> Task:
-        return Task(
-            config=self.tasks_config["generate_resume_site"],  # type: ignore[index]
-        )
+    def select_highlights(self) -> Task:
+        return Task(config=self.tasks_config["select_highlights"])
 
     @crew
     def crew(self) -> Crew:
-        """Creates the Website Crew"""
-
-        return Crew(
-            agents=self.agents,
-            tasks=self.tasks,
-            process=Process.sequential,
-            verbose=True,
-        )
+        return Crew(agents=self.agents, tasks=self.tasks, process=Process.sequential, tracing=False)

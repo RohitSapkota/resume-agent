@@ -1,0 +1,27 @@
+Alex Morgan
+Platform Engineer
+alex@example.com | Melbourne, Australia | https://example.com
+
+Summary
+Platform engineer focused on reliable releases and developer tooling.
+
+Experience
+Platform Engineer | Northwind Labs | 2022 - Present
+- Reduced median deployment time from 24 minutes to 9 minutes by caching build dependencies in GitHub Actions.
+- Built Python automation for Kubernetes deployments on AWS, used by 7 product teams.
+- Responsible for maintaining Terraform modules and reviewing infrastructure changes.
+
+Software Engineer | Harbour Studio | 2019 - 2022
+- Introduced automated tests for a PostgreSQL-backed API, catching schema changes before release.
+- Worked with support engineers to document on-call procedures and recovery steps.
+
+Projects
+Service health dashboard
+- Added Grafana dashboards and Prometheus alerts for API latency and availability.
+
+Skills
+Cloud: AWS, Kubernetes, Terraform
+Engineering: Python, GitHub Actions, PostgreSQL, Grafana, Prometheus
+
+Education
+Bachelor of Computer Science | 2019

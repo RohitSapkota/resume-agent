@@ -1,101 +1,80 @@
 # Resume Agent
 
-**A multi-agent AI workflow that reviews and rewrites a resume — and turns it into a portfolio website — without inventing a single fact.**
+Review a resume against a job description, produce a searchable PDF and build a responsive portfolio. Start offline with no API keys. Enable CrewAI for suggested edits and a hiring review.
 
-![Python](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white) ![crewAI](https://img.shields.io/badge/crewAI-1.9.3-FF5A50) ![License](https://img.shields.io/badge/license-MIT-green)
+## Try it locally
 
-## Why I built it
+Install [uv](https://docs.astral.sh/uv/) and use Python 3.10–3.13. From the project root, run
 
-Most AI resume tools happily make things up — new skills, inflated metrics, roles you never had. I wanted to see whether a team of specialised agents, checking each other's work, could improve a resume for hiring and ATS quality while staying strictly truthful. It's also a hands-on experiment in multi-model orchestration with crewAI, using Gemini and OpenAI models side by side.
-
-## What it does
-
-| Path | Input | Output |
-|---|---|---|
-| `update_resume` | `Resume.pdf` | Improved `resume_updated.pdf` + review notes (`artifacts/review.json`) |
-| `create_website` | Runs `update_resume` first | Responsive static site in `docs/` (HTML/CSS/JS), ready for GitHub Pages |
-
-## The agents
-
-**Resume crew**
-- **Resume reader/writer** — extracts the PDF and writes the revised version (Gemini)
-- **Resume reviewer** — assesses content quality, hiring signal and ATS readiness (GPT)
-- **Hiring manager** — critiques from the employer's point of view (GPT)
-
-**Website crew**
-- **Content strategist** — builds the site outline from the reviewed resume (Gemini)
-- **Website engineer** — generates semantic, responsive HTML/CSS/JS (GPT)
-
-## How it works
-
-```mermaid
-flowchart TD
-    A[Resume.pdf] --> B[Fingerprint + cache check]
-    B --> C[Read PDF]
-    C --> D[Review: quality, hiring signal, ATS]
-    D --> E[Revise + write resume_updated.pdf]
-    E --> F[Save feedback + metadata]
-    E -->|create_website| G[Content outline]
-    G --> H[Generate HTML/CSS/JS]
-    H --> I[Validate + publish to docs/]
+```sh
+uv sync --locked
+uv run resume-agent create_website --offline --resume examples/resume.txt --job examples/job.txt
 ```
 
-**Guardrails**
-- Factual-integrity checks — no invented experience, skills or metrics
-- Schema validation on JSON and tool outputs
-- Content-overlap check before publishing generated website content
-- Caching keyed on a fingerprint of the resume and request, so unchanged inputs aren't reprocessed
+Open [the fictional example portfolio](docs/index.html) or the local files in `output/`.
 
-## Quick start
+| File | What it contains |
+| --- | --- |
+| `review.html` | Printable priorities, job terms with matching excerpts, and any applied or held AI edits |
+| `resume_updated.pdf` | Single-column A4 resume with embedded fonts and selectable text |
+| `resume_updated.txt` | Editable text used to build the PDF and portfolio |
+| `review.json`, `build_meta.json` | Structured review and run metadata |
+| `site/` | Standalone HTML, CSS and JavaScript for `create_website` |
 
-Requires Python 3.10–3.13 and [uv](https://docs.astral.sh/uv/).
+## Review your own resume
 
-```bash
-uv sync
+Keep personal inputs in the ignored `private/` directory. Use a text-based PDF or a UTF-8 text file. For best results, put your name first, use standalone headings such as Experience and Skills, and begin each bullet with `- `. Scans need OCR first. Check the reading order for multi-column PDFs.
+
+```sh
+uv run resume-agent update_resume --offline --resume private/resume.pdf --job private/job.txt
 ```
 
-Add your API keys to `.env`:
+Offline mode formats the source and runs local checks without loading CrewAI or calling any providers. The job description is optional. Matching recognises a curated vocabulary, common aliases and labelled skills lists. It can miss unfamiliar terms. An unmatched term is a prompt to check your wording, not evidence of a skill gap.
 
-```env
-GEMINI_API_KEY=your_key_here
-OPENAI_API_KEY=your_key_here
+To make corrections, edit the plain text and rebuild into a different directory so the input is preserved.
+
+```sh
+uv run resume-agent create_website --offline --resume output/resume_updated.txt --out output/revised
 ```
 
-Place your resume at `src/resume_agent_crewai/Resume.pdf`, then run:
+Set `RESUME_FONT_PATH` in your shell to a compatible TrueType font if the available fonts cannot display your characters.
 
-```bash
-uv run crewai run    # interactive: choose update_resume or create_website
+## Optional AI review
+
+**AI runs send resume text, editing instructions and any job description to the configured providers.** Set the relevant keys in a local `.env` file. See [.env.example](.env.example) for model settings. Both roles can use the same provider by selecting two `openai/...` models or two `gemini/...` models.
+
+```sh
+uv run resume-agent update_resume --resume private/resume.pdf --job private/job.txt \
+  --request "Shorten repetitive bullets and emphasise delivery outcomes."
 ```
 
-Or run non-interactively with a JSON payload:
+The editor proposes line-specific changes, the reviewer checks them, and the hiring manager prioritises feedback. The application checks references, numbers, contact details, qualifiers and unfamiliar words before applying revisions. For a new credential, write `Add: ` followed by the exact fact on its own line. A new fact needs a matching section. Job requirements alone cannot authorise an addition.
 
-```bash
-uv run run_with_trigger '{"user_path":"update_resume","user_request":"tighten bullet points for impact"}'
-uv run run_with_trigger '{"user_path":"create_website","user_request":"include my latest certification if present"}'
+The portfolio crew selects existing achievements by line number. Local code renders escaped content using fixed assets. Models never choose paths, write files, or supply executable code. **Review every change before sharing.** Automated checks cannot prove that an edit preserves the meaning of a sentence.
+
+AI proposals are cached privately under `<out>/.cache/` by source text, request, job, model names, prompts and workflow version. A cache hit still rebuilds the outputs. Use `--refresh` to request a fresh review. Offline runs bypass the cache entirely.
+
+## Commands and privacy
+
+- Run `uv run resume-agent --help` for flags. Omitting the action prompts interactively. `uv run crewai run` and `uv run run_crew` also start the interactive flow. The legacy default input is `src/resume_agent_crewai/Resume.pdf`.
+- `--out` sets the private output directory. `--site-dir` sets the portfolio destination. Inside a Git checkout, generated files must be ignored and untracked. The checked-in `docs/` demo uses only fictional example data.
+- Keep your source, reviews, build metadata and cache private. The portfolio includes contact details from the resume. Inspect it before sharing any site files. No command deploys a site.
+- Ignore rules do not remove previously committed content from Git history. Check your index and history separately before making a repository public.
+
+For a non-interactive run, pass a JSON object to the trigger. A missing request never prompts for input.
+
+```sh
+uv run run_with_trigger '{"user_path":"create_website","resume":"examples/resume.txt","offline":true}'
 ```
 
-## Project structure
+## Development
 
-```
-src/resume_agent_crewai/
-  main.py                 Flow routing, validation, caching, artifact writing
-  crews/resume_crew/      Resume agents + tasks
-  crews/website_crew/     Website agents + tasks
-  tools/pdf_tool.py       PDF read/write tools
-  artifacts/              Review + build metadata
-docs/                     Generated static website
+```sh
+uv run ruff check src tests
+uv run ruff format --check src tests
+uv run python -m unittest discover -s tests
 ```
 
-## Customise
+Tests use synthetic resumes. The integration test runs both CrewAI crews and mocks the HTTP responses from the model providers. No live keys are needed.
 
-- Agent roles and behaviour: `crews/*/config/agents.yaml`
-- Task prompts and outputs: `crews/*/config/tasks.yaml`
-- Model selection: `crews/*/*_crew.py`
-
-## Tech stack
-
-Python · crewAI (flows + crews) · Gemini · OpenAI GPT · pypdf · uv
-
-## License
-
-MIT
+[MIT licence](LICENSE)

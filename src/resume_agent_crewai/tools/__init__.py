@@ -1,3 +1,5 @@
-from resume_agent_crewai.tools.pdf_tool import ReadResumePdfTool, WriteResumePdfTool
+"""Local PDF conversion, separate from model execution."""
 
-__all__ = ["ReadResumePdfTool", "WriteResumePdfTool"]
+from resume_agent_crewai.tools.pdf_tool import extract_pdf, render_pdf
+
+__all__ = ["extract_pdf", "render_pdf"]

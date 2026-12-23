@@ -1,204 +1,252 @@
+"""Extract and render a single-column resume without handing file access to an agent."""
+
 from __future__ import annotations
 
+import os
 import re
-import textwrap
+import unicodedata
+from functools import lru_cache
+from html import escape
+from io import BytesIO
 from pathlib import Path
-from typing import Type
 
-from crewai.tools import BaseTool
-from pydantic import BaseModel, Field
 from pypdf import PdfReader
+from pypdf.errors import PyPdfError
+from reportlab import __file__ as reportlab_path
+from reportlab.lib.colors import HexColor
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFError, TTFont
+from reportlab.platypus import Paragraph, SimpleDocTemplate
+
+from resume_agent_crewai.sections import is_section_heading
+
+# Some WinAnsi-encoded PDFs expose the bullet as byte 0x7f through pypdf.
+_BULLET = re.compile(r"^(?:[•●◦▪‣◆■\uf0b7\x7f]\s*|[-*+]\s+)(?=\S)")
+_DASHES = str.maketrans({c: "-" for c in "‐‑‒–—"})
+_ACCENT = HexColor("#006a68")
+_YEAR = re.compile(r"\b(?:19|20)\d\d\b")
 
 
-def _normalize_text(text: str) -> str:
-    text = re.sub(r"[ \t]+", " ", text)
-    text = re.sub(r"\n{3,}", "\n\n", text)
-    return text.strip()
+def _normalise(line: str) -> str:
+    text = unicodedata.normalize("NFC", " ".join(line.split())).translate(_DASHES)
+    return _BULLET.sub("- ", text)
 
 
-def _wrap_line(line: str, max_chars: int) -> list[str]:
-    if not line.strip():
-        return [""]
-
-    words = line.split()
-    wrapped: list[str] = []
-    current = ""
-    for word in words:
-        candidate = f"{current} {word}".strip()
-        if len(candidate) <= max_chars:
-            current = candidate
+def _logical_lines(page_text: str) -> list[str]:
+    """Rejoin hanging bullet continuations; keep separate roles and headings apart."""
+    lines: list[str] = []
+    bullet_indent = None
+    section = ""
+    for raw in page_text.splitlines():
+        text = _normalise(raw)
+        if not text:
             continue
-        if current:
-            wrapped.append(current)
-            current = word
+        indent = len(raw) - len(raw.lstrip())
+        if is_section_heading(text):
+            section = text.casefold().rstrip(":")
+            bullet_indent = None
+        elif text.startswith("- "):
+            bullet_indent = indent
+        elif lines and text.startswith("| ") and _YEAR.search(text):
+            lines[-1] += " " + text
+            bullet_indent = None
             continue
-        for part in textwrap.wrap(word, width=max(8, max_chars)):
-            wrapped.append(part)
-        current = ""
-
-    if current:
-        wrapped.append(current)
-    return wrapped
-
-
-def _escape_pdf_text(text: str) -> str:
-    return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-
-
-def _build_simple_text_pdf(lines: list[str]) -> bytes:
-    page_width = 612
-    page_height = 792
-    margin = 48
-    font_size = 11
-    line_height = 14
-    text_top = page_height - margin
-    lines_per_page = max(1, int((page_height - (2 * margin)) / line_height))
-
-    pages: list[list[str]] = [
-        lines[i : i + lines_per_page] for i in range(0, len(lines), lines_per_page)
-    ] or [[]]
-
-    objects: list[tuple[int, bytes]] = []
-    max_obj_num = 3 + (len(pages) * 2)
-
-    objects.append((1, b"<< /Type /Catalog /Pages 2 0 R >>"))
-
-    kids = []
-    for idx in range(len(pages)):
-        page_obj_num = 4 + (idx * 2)
-        kids.append(f"{page_obj_num} 0 R")
-    pages_body = f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(pages)} >>".encode(
-        "utf-8"
-    )
-    objects.append((2, pages_body))
-
-    objects.append((3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"))
-
-    for idx, page_lines in enumerate(pages):
-        page_obj_num = 4 + (idx * 2)
-        content_obj_num = 5 + (idx * 2)
-
-        content_ops = [
-            "BT",
-            f"/F1 {font_size} Tf",
-            f"{line_height} TL",
-            f"{margin} {text_top} Td",
-        ]
-        for line in page_lines:
-            content_ops.append(f"({_escape_pdf_text(line)}) Tj")
-            content_ops.append("T*")
-        content_ops.append("ET")
-
-        content_stream = "\n".join(content_ops).encode("utf-8")
-        content_body = (
-            f"<< /Length {len(content_stream)} >>\nstream\n".encode("utf-8")
-            + content_stream
-            + b"\nendstream"
-        )
-
-        page_body = (
-            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_width} {page_height}] "
-            f"/Resources << /Font << /F1 3 0 R >> >> /Contents {content_obj_num} 0 R >>"
-        ).encode("utf-8")
-
-        objects.append((page_obj_num, page_body))
-        objects.append((content_obj_num, content_body))
-
-    objects.sort(key=lambda item: item[0])
-
-    header = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n"
-    parts = [header]
-    offsets = [0] * (max_obj_num + 1)
-    cursor = len(header)
-
-    for obj_num, obj_body in objects:
-        obj_blob = f"{obj_num} 0 obj\n".encode("utf-8") + obj_body + b"\nendobj\n"
-        offsets[obj_num] = cursor
-        parts.append(obj_blob)
-        cursor += len(obj_blob)
-
-    xref_offset = cursor
-    xref_lines = [f"xref\n0 {max_obj_num + 1}\n", "0000000000 65535 f \n"]
-    for obj_num in range(1, max_obj_num + 1):
-        xref_lines.append(f"{offsets[obj_num]:010d} 00000 n \n")
-    trailer = (
-        f"trailer\n<< /Size {max_obj_num + 1} /Root 1 0 R >>\n"
-        f"startxref\n{xref_offset}\n%%EOF\n"
-    )
-    parts.append("".join(xref_lines).encode("utf-8"))
-    parts.append(trailer.encode("utf-8"))
-
-    return b"".join(parts)
+        elif bullet_indent is not None and indent > bullet_indent:
+            # Keep suspended compounds ("data- and AI-driven") separate.
+            join = lines[-1].endswith("-") and not text.startswith(("and ", "or "))
+            lines[-1] += ("" if join else " ") + text
+            continue
+        elif (
+            lines
+            and bullet_indent is None
+            and not is_section_heading(lines[-1])
+            and (
+                (
+                    section.endswith(("summary", "profile", "objective"))
+                    and not lines[-1].endswith((".", "!", "?"))
+                )
+                or (
+                    section.endswith("skills")
+                    and ":" in lines[-1]
+                    and ":" not in text
+                    and (text.startswith("(") or lines[-1].endswith(","))
+                )
+            )
+        ):
+            lines[-1] += " " + text
+            continue
+        else:
+            bullet_indent = None
+        lines.append(text)
+    return lines
 
 
-class ReadResumePdfInput(BaseModel):
-    pdf_path: str = Field(
-        default="src/resume_agent_crewai/Resume.pdf",
-        description="Path to the source resume PDF file.",
-    )
+def extract_pdf(data: bytes) -> str:
+    """Read a text PDF, failing early if a page needs OCR or decryption."""
+    if b"%PDF-" not in data[:1024]:
+        raise ValueError("Invalid resume PDF. Select a text-based PDF file.")
+    try:
+        reader = PdfReader(BytesIO(data))
+        if reader.is_encrypted:
+            raise ValueError("The resume PDF is encrypted. Export an unencrypted copy.")
+        lines = []
+        for number, page in enumerate(reader.pages, start=1):
+            # Layout mode preserves y-coordinates in PDFs that draw one word at a time.
+            try:
+                text = page.extract_text(
+                    extraction_mode="layout", layout_mode_space_vertically=False
+                )
+            except (PyPdfError, IndexError, KeyError, TypeError, ValueError, ArithmeticError):
+                text = ""
+            if not text.strip():
+                text = page.extract_text() or ""
+            if not text.strip() or "\ufffd" in text or "\x00" in text:
+                raise ValueError(
+                    f"No reliable text on resume page {number}. "
+                    "Remove blank pages, run OCR or export a searchable PDF."
+                )
+            lines.extend(_logical_lines(text))
+    except (PyPdfError, IndexError, KeyError, TypeError, ArithmeticError) as exc:
+        raise ValueError("Unable to read resume PDF. Re-export the document as a PDF.") from exc
+    if not lines:
+        raise ValueError("The resume PDF contains no text. Export a searchable PDF.")
+    return "\n".join(lines)
 
 
-class ReadResumePdfTool(BaseTool):
-    name: str = "read_resume_pdf"
-    description: str = (
-        "Read text from a resume PDF file and return normalized plain text. "
-        "Use this before analyzing or rewriting resume content."
-    )
-    args_schema: Type[BaseModel] = ReadResumePdfInput
-
-    def _run(self, pdf_path: str = "src/resume_agent_crewai/Resume.pdf") -> str:
-        path = Path(pdf_path).expanduser().resolve()
-        if not path.exists():
-            raise FileNotFoundError(f"Resume PDF not found: {path}")
-
-        reader = PdfReader(str(path))
-        pages: list[str] = []
-        for page in reader.pages:
-            page_text = page.extract_text() or ""
-            pages.append(page_text)
-
-        extracted = _normalize_text("\n".join(pages))
-        if not extracted:
-            raise ValueError(f"Could not extract text from PDF: {path}")
-        return extracted
+@lru_cache(maxsize=8)
+def _font(path: Path) -> TTFont:
+    face = TTFont(f"Resume-{path.stem}", str(path))
+    pdfmetrics.registerFont(face)
+    return face
 
 
-class WriteResumePdfInput(BaseModel):
-    resume_text: str = Field(
-        ...,
-        description="Final factual resume text that should be written to a PDF.",
-    )
-    output_path: str = Field(
-        default="src/resume_agent_crewai/resume_updated.pdf",
-        description="Output path for the updated resume PDF file.",
+def _font_pair(text: str) -> tuple[str, str]:
+    """Embed fonts with a Unicode mapping; never silently produce missing-glyph boxes."""
+    bundled = Path(reportlab_path).parent / "fonts"
+    supplemental = Path("/System/Library/Fonts/Supplemental")
+    dejavu = Path("/usr/share/fonts/truetype/dejavu")
+    windows = Path("C:/Windows/Fonts")
+    candidates = [
+        (bundled / "Vera.ttf", bundled / "VeraBd.ttf"),
+        (dejavu / "DejaVuSans.ttf", dejavu / "DejaVuSans-Bold.ttf"),
+        (supplemental / "Arial.ttf", supplemental / "Arial Bold.ttf"),
+        (windows / "arial.ttf", windows / "arialbd.ttf"),
+        (supplemental / "Arial Unicode.ttf", None),
+        (windows / "arialuni.ttf", None),
+    ]
+    override = os.environ.get("RESUME_FONT_PATH")
+    if override:
+        candidates = [(Path(override).expanduser(), None)]
+    required = set(map(ord, text))
+    for regular, bold in candidates:
+        if not regular.is_file():
+            continue
+        try:
+            normal = _font(regular)
+            if not all(normal.face.charToGlyph.get(code) for code in required):
+                continue
+            strong = _font(bold) if bold and bold.is_file() else normal
+            if not all(strong.face.charToGlyph.get(code) for code in required):
+                strong = normal
+            return normal.fontName, strong.fontName
+        except TTFError:
+            continue
+    raise ValueError(
+        "No available font covers all resume characters. "
+        "Set RESUME_FONT_PATH to a TrueType (.ttf) font supporting this text."
     )
 
 
-class WriteResumePdfTool(BaseTool):
-    name: str = "write_resume_pdf"
-    description: str = (
-        "Write resume text into a new PDF file and return the output file path. "
-        "Use this after resume updates are finalized."
+def _styles(regular: str, bold: str) -> dict[str, ParagraphStyle]:
+    body = ParagraphStyle(
+        "body",
+        fontName=regular,
+        fontSize=10.5,
+        leading=14.7,
+        spaceAfter=4.5,
+        textColor=HexColor("#26394b"),
+        allowWidows=0,
+        spaceShrinkage=0,
     )
-    args_schema: Type[BaseModel] = WriteResumePdfInput
+    strong = ParagraphStyle(
+        "role",
+        parent=body,
+        fontName=bold,
+        fontSize=10.7,
+        leading=15.1,
+        textColor=HexColor("#10273d"),
+        spaceBefore=8,
+        keepWithNext=True,
+    )
+    return {
+        "body": body,
+        "role": strong,
+        "title": ParagraphStyle("title", parent=strong, fontSize=24, leading=29),
+        "contact": ParagraphStyle(
+            "contact",
+            parent=body,
+            fontSize=9.5,
+            textColor=HexColor("#43586a"),
+        ),
+        "heading": ParagraphStyle(
+            "heading",
+            parent=strong,
+            fontSize=12.5,
+            leading=16,
+            spaceBefore=13,
+            textColor=_ACCENT,
+        ),
+        "bullet": ParagraphStyle("bullet", parent=body, firstLineIndent=-8, leftIndent=8),
+    }
 
-    def _run(
-        self,
-        resume_text: str,
-        output_path: str = "src/resume_agent_crewai/resume_updated.pdf",
-    ) -> str:
-        content = _normalize_text(resume_text)
-        if not content:
-            raise ValueError("resume_text is empty. Cannot create PDF.")
 
-        out_path = Path(output_path).expanduser().resolve()
-        out_path.parent.mkdir(parents=True, exist_ok=True)
+def _paragraph(index: int, lines: list[str], styles: dict[str, ParagraphStyle]) -> Paragraph:
+    text = lines[index]
+    safe = escape(text, quote=False)
+    if text.startswith("- "):
+        return Paragraph(safe, styles["bullet"])
+    if index == 0 and len(text) <= 70 and "@" not in text and "|" not in text:
+        return Paragraph(safe, styles["title"])
+    if is_section_heading(text):
+        return Paragraph(safe, styles["heading"])
+    if index < 4 and any(token in text for token in ("@", "linkedin.", "http", "github.")):
+        return Paragraph(safe, styles["contact"])
+    role, _, dates = safe.rpartition(" | ")
+    if role and len(dates) <= 40 and _YEAR.search(dates):
+        # Keep the entire date range on one line, including its separator.
+        period = ("| " + dates).replace(" ", "\u00a0")
+        return Paragraph(f'{role} <font size="9.5" color="#006a68">{period}</font>', styles["role"])
+    if len(text) <= 130 and index + 1 < len(lines) and lines[index + 1].startswith("- "):
+        return Paragraph(safe, styles["role"])
+    return Paragraph(safe, styles["body"])
 
-        max_chars = 100
-        lines_to_draw: list[str] = []
-        for raw_line in content.splitlines():
-            lines_to_draw.extend(_wrap_line(raw_line, max_chars))
 
-        pdf_bytes = _build_simple_text_pdf(lines_to_draw)
-        out_path.write_bytes(pdf_bytes)
-        return str(out_path)
+def _page_rule(canvas, document) -> None:
+    canvas.setStrokeColor(_ACCENT)
+    canvas.setLineWidth(2)
+    canvas.line(44, A4[1] - 32, A4[0] - 44, A4[1] - 32)
+
+
+def render_pdf(text: str) -> bytes:
+    """Typeset factual text in reading order using measured wrapping and pagination."""
+    lines = [_normalise(line) for line in text.splitlines() if line.strip()]
+    if not lines:
+        raise ValueError("Cannot render an empty resume.")
+    styles = _styles(*_font_pair("".join(lines)))
+    story = [_paragraph(i, lines, styles) for i in range(len(lines))]
+    output = BytesIO()
+    document = SimpleDocTemplate(
+        output,
+        pagesize=A4,
+        leftMargin=38,
+        rightMargin=38,
+        topMargin=37,
+        bottomMargin=32,
+        title="Resume",
+        invariant=1,
+        pageCompression=1,
+    )
+    document.build(story, onFirstPage=_page_rule, onLaterPages=_page_rule)
+    return output.getvalue()

@@ -1,0 +1,5 @@
+Platform Engineer
+
+Build reliable CI/CD pipelines with GitHub Actions. Maintain Kubernetes clusters on AWS.
+We use Terraform, Python and Go to automate deployments. Experience with Prometheus,
+Grafana and distributed tracing is helpful.

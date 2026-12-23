@@ -1,0 +1,8 @@
+{
+  "flow_path": "create_website",
+  "site_files": {
+    "index_html": "index.html",
+    "styles_css": "styles.css",
+    "script_js": "script.js"
+  }
+}
